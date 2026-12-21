@@ -72,8 +72,8 @@ export function RegisterPage() {
       setError('Passwords do not match.');
       return;
     }
-    if (form.password.length < 6) {
-      setError('Password must be at least 6 characters.');
+    if (form.password.length < 8) {
+      setError('Password must be at least 8 characters.');
       return;
     }
 
@@ -167,7 +167,7 @@ export function RegisterPage() {
                 name="password"
                 value={form.password}
                 onChange={(e) => update('password', e.target.value)}
-                placeholder="Min 6 characters"
+                placeholder="Min 8 characters"
                 icon={<Lock className="h-4 w-4" />}
                 required
               />
