@@ -4,160 +4,108 @@ const Club = require("../models/Club");
 const createEvent = async (req, res) => {
   try {
     const {
-      title,
-      description,
-      club,
-      category,
-      venue,
-      startDate,
-      endDate,
-      registrationDeadline,
-      capacity,
-      banner,
-      status,
+      title, description, club, category, venue,
+      startDate, endDate, registrationDeadline, capacity, banner,
     } = req.body;
 
-    // Check required fields
-    if (
-      !title ||
-      !description ||
-      !club ||
-      !category ||
-      !venue ||
-      !startDate ||
-      !endDate ||
-      !registrationDeadline ||
-      !capacity
-    ) {
-      return res.status(400).json({
-        message: "All required event fields must be provided",
-      });
+    if (!title || !description || !club || !category || !venue ||
+        !startDate || !endDate || !registrationDeadline || capacity === undefined) {
+      return res.status(400).json({ message: "All required event fields must be provided" });
     }
 
-    // Find the club
+    if (!/^[0-9a-fA-F]{24}$/.test(club)) {
+      return res.status(400).json({ message: "Invalid club ID" });
+    }
+
+    const numericCapacity = Number(capacity);
+    if (!Number.isInteger(numericCapacity) || numericCapacity < 1) {
+      return res.status(400).json({ message: "Capacity must be a positive whole number" });
+    }
+
     const existingClub = await Club.findById(club);
-
     if (!existingClub) {
-      return res.status(404).json({
-        message: "Club not found",
-      });
+      return res.status(404).json({ message: "Club not found" });
     }
 
-    // Campus Admin can create events for any club
-    if (req.user.role === "CAMPUS_ADMIN") {
-      // Allowed
+    const isCampusAdmin = req.user.role === "CAMPUS_ADMIN";
+    const isClubAdmin =
+      req.user.role === "CLUB_ADMIN" &&
+      existingClub.admins.some((adminId) => adminId.toString() === req.user.userId);
+
+    if (!isCampusAdmin && !isClubAdmin) {
+      return res.status(403).json({ message: "You are not authorized to create an event for this club" });
     }
 
-    // Club Admin must actually be an admin of this club
-    else if (req.user.role === "CLUB_ADMIN") {
-      const isClubAdmin = existingClub.admins.some(
-        (adminId) => adminId.toString() === req.user.userId
-      );
-
-      if (!isClubAdmin) {
-        return res.status(403).json({
-          message: "You are not an admin of this club",
-        });
-      }
-    }
-
-    // Other roles are not allowed
-    else {
-      return res.status(403).json({
-        message: "You are not authorized to create an event",
-      });
-    }
-
-    // Convert incoming dates to Date objects
     const start = new Date(startDate);
     const end = new Date(endDate);
     const deadline = new Date(registrationDeadline);
-
-    // Validate dates
-    if (isNaN(start) || isNaN(end) || isNaN(deadline)) {
-      return res.status(400).json({
-        message: "Invalid date format",
-      });
+    if ([start, end, deadline].some((date) => Number.isNaN(date.getTime()))) {
+      return res.status(400).json({ message: "Invalid date format" });
     }
-
     if (end <= start) {
-      return res.status(400).json({
-        message: "End date must be after start date",
-      });
+      return res.status(400).json({ message: "End date must be after start date" });
     }
-
     if (deadline >= start) {
-      return res.status(400).json({
-        message: "Registration deadline must be before the event starts",
-      });
+      return res.status(400).json({ message: "Registration deadline must be before the event starts" });
     }
 
+    // New events are always drafts. Publishing is a separate controlled action.
     const event = await Event.create({
-      title,
-      description,
+      title: title.trim(),
+      description: description.trim(),
       club,
       category,
-      venue,
+      venue: venue.trim(),
       startDate: start,
       endDate: end,
       registrationDeadline: deadline,
-      capacity,
+      capacity: numericCapacity,
       banner,
-      status,
+      status: "DRAFT",
       createdBy: req.user.userId,
     });
 
-    res.status(201).json({
-      message: "Event created successfully",
-      event,
-    });
+    return res.status(201).json({ message: "Event created successfully as a draft", event });
   } catch (error) {
     console.error("Create event error:", error);
-
-    res.status(500).json({
-      message: "Server error",
-    });
+    return res.status(500).json({ message: "Server error" });
   }
 };
+
 const getEvents = async (req, res) => {
   try {
-    const events = await Event.find().sort({ startDate: 1 });
-
-    res.status(200).json({
-      events,
-    });
+    // Public listing must not expose unpublished or cancelled events.
+    const events = await Event.find({ status: { $in: ["PUBLISHED", "ONGOING", "COMPLETED"] } })
+      .sort({ startDate: 1 });
+    return res.status(200).json({ events });
   } catch (error) {
     console.error("Get events error:", error);
-
-    res.status(500).json({
-      message: "Server error",
-    });
+    return res.status(500).json({ message: "Server error" });
   }
 };
 
 const getEventById = async (req, res) => {
   try {
     const event = await Event.findById(req.params.id);
-
     if (!event) {
-      return res.status(404).json({
-        message: "Event not found",
-      });
+      return res.status(404).json({ message: "Event not found" });
     }
 
-    res.status(200).json({
-      event,
-    });
+    const canViewUnpublished =
+      req.user &&
+      (req.user.role === "CAMPUS_ADMIN" ||
+        (req.user.role === "CLUB_ADMIN" &&
+          event.createdBy.toString() === req.user.userId));
+
+    if (!canViewUnpublished && !["PUBLISHED", "ONGOING", "COMPLETED"].includes(event.status)) {
+      return res.status(404).json({ message: "Event not found" });
+    }
+
+    return res.status(200).json({ event });
   } catch (error) {
     console.error("Get event error:", error);
-
-    res.status(500).json({
-      message: "Server error",
-    });
+    return res.status(500).json({ message: "Server error" });
   }
 };
-module.exports = {
-  createEvent,
-  getEvents,
-  getEventById,
-};
+
+module.exports = { createEvent, getEvents, getEventById };
